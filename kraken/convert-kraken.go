@@ -76,22 +76,38 @@ import (
 )
 
 type ledger struct {
-	row     int
-	txid    string
-	refid   string
-	time    string
-	format  string
-	subtype string
-	aclass  string
-	asset   string
-	wallet  string
-	amount  string
-	fee     string
-	balance string
+	row      int
+	txid     string
+	refid    string
+	time     string
+	format   string // earn, spend, receive, deposit
+	subtype  string
+	aclass   string
+	subclass string // new: either crypto or fiat or stable_coin
+	asset    string
+	wallet   string
+	amount   string
+	fee      string
+	balance  string
 }
 
 var historicalPriceCache = map[string]string{}
 var historicalPriceCacheUpdated bool = false
+
+var spendable_tokens = map[string]struct{}{
+	"ADA":  {},
+	"AXS":  {},
+	"BTC":  {},
+	"DOGE": {},
+	"DOT":  {},
+	"ENJ":  {},
+	"ETH":  {},
+	"ETHW": {},
+	"FLOW": {},
+	"MANA": {},
+	"SAND": {},
+	"SOL":  {},
+}
 
 // Open the input file, convert it to the output format and write it out in CSV format
 func main() {
@@ -146,7 +162,7 @@ func readTransactions(name string) [][]string {
 // At the end each cryptocurrency's data is gathered together in forward time order (crypto.com lists transactions in reverse time order).
 func convertTransactions(transactions [][]string) [][]string {
 	// The first element must match this exactly otherwise the format may have changed:
-	expectedFirstRow := []string{"txid", "refid", "time", "type", "subtype", "aclass", "asset", "wallet", "amount", "fee", "balance"}
+	expectedFirstRow := []string{"txid", "refid", "time", "type", "subtype", "aclass", "subclass", "asset", "wallet", "amount", "fee", "balance"}
 
 	firstRow := transactions[0]
 
@@ -173,7 +189,7 @@ func convertTransactions(transactions [][]string) [][]string {
 
 	for i, row := range transactions[1:] {
 		csvRowIndex := i + 2
-		entry := ledger{csvRowIndex, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9], row[10]}
+		entry := ledger{csvRowIndex, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9], row[10], row[11]}
 
 		ukTime := convertKrakenTimeToUKTime(entry.time)
 		rowValuesAcceptable := areRowValuesAcceptable(entry)
@@ -225,7 +241,7 @@ func convertTransactions(transactions [][]string) [][]string {
 				// Handle a non-GBP spend; for now only FLOW, BTC, ETHW and DOT are handled
 				// TODO: Note that entry.asset may well be XXBT instead of BTC; leave that for now
 				note := fmt.Sprintf("SELL %s %s to buy %s %s", strings.TrimLeft(spend.amount, "-"), spend.asset, entry.amount, entry.asset)
-				if spend.asset == "FLOW" || spend.asset == "DOT" || spend.asset == "ETHW" || spend.asset == "BTC" {
+				if _, ok := spendable_tokens[spend.asset]; ok {
 					// TODO here sell FLOW amount will be -ve to show a spend; there will be a matching refid to show the currency purchased
 					// The spend in fiat currency is not known, so both the SELL and BUY will have to be calculated manually
 					// As a starting point, find the value of the purchased currentcy and use that for both.
