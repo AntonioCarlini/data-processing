@@ -13,7 +13,6 @@ const test_input_amount = "0.11"
 const test_output_amount = "0.22"
 const test_usd_equiv = "$98.76"
 const test_detail = "approved / detail text"
-const test_outstanding_loan = "$0.00"
 
 type OutsandingLoanTestData struct {
 	outstandingLoan     string
@@ -761,5 +760,17 @@ func TestWithdrawal(t *testing.T) {
 }
 
 func buildStandardTestVector() []string {
-	return []string{test_id, test_type, test_input_currency, test_input_amount, test_output_currency, test_output_amount, test_usd_equiv, test_detail, test_outstanding_loan, test_date}
+    return []string{
+        test_id,
+        test_type,
+        test_input_currency,
+        test_input_amount,
+        test_output_currency,
+        test_output_amount,
+        test_usd_equiv,
+        "-",
+        "-",
+        test_detail,
+        test_date,
+    }
 }
