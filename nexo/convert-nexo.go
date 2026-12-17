@@ -494,10 +494,10 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 			errorOutput += fmt.Sprintf("TX %s: Exchange Input Currency format error: %s\n", row[tx_ID], row[tx_InputCurrency])
 		}
 
-                if len(tokens) == 1 && amountStartingToken[0:1] != "-" {
+		if len(tokens) == 1 && amountStartingToken[0:1] != "-" {
 			errorOutput += fmt.Sprintf("TX %s: Exchange input amount error: expected -ve amount but found: %s\n", row[tx_ID], amountStartingToken)
 		}
-                
+
 		// Double check that the "USD equivalent" is stated in USD
 		if row[tx_UsdEquivalent][0] != '$' {
 			errorOutput += fmt.Sprintf("TX %s: Deposit not in dollars [%s]\n", row[tx_ID], row[tx_UsdEquivalent])

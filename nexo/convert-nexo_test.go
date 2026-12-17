@@ -760,17 +760,17 @@ func TestWithdrawal(t *testing.T) {
 }
 
 func buildStandardTestVector() []string {
-    return []string{
-        test_id,
-        test_type,
-        test_input_currency,
-        test_input_amount,
-        test_output_currency,
-        test_output_amount,
-        test_usd_equiv,
-        "-",
-        "-",
-        test_detail,
-        test_date,
-    }
+	return []string{
+		test_id,
+		test_type,
+		test_input_currency,
+		test_input_amount,
+		test_output_currency,
+		test_output_amount,
+		test_usd_equiv,
+		"-",
+		"-",
+		test_detail,
+		test_date,
+	}
 }
