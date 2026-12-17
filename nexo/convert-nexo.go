@@ -11,7 +11,7 @@ package main
 // Row processing should be enhanced to check all rows, even those that produce no output.
 //
 // Notes:
-// Timestamps are in CET. These are NOT YET converted to UK local time.
+// Timestamps are in UTC (pre-2023 or so they used to be in CET). These are NOT YET converted to UK local time.
 //
 // An older input format was used by Nexo until some time between 2022-04-06 and 2025-03-01.
 // An even older input format was used by Nexo until some time between 2022-03-16 and 2022-04-06.
@@ -269,8 +269,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 
 	// Handle each transaction Type separately
 	switch row[tx_Type] { // row[1] is the "Type"
-	case "LockingTermDeposit":
-	case "Locking Term Deposit":
+	case "LockingTermDeposit", "Locking Term Deposit":
 		// LockingTermDeposit represents moving a token from the normal wallet into a wallet where it earns higher STAKING rewards in return for being locked.
 		// This line generates no output and is checked purely to ensure that the format is understood and has not changed.
 		// Input/Output Currency must be identical
@@ -304,13 +303,12 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 		if row[tx_UsdEquivalent][0] != '$' {
 			errorOutput += fmt.Sprintf("TX %s: LockingTermDeposit not in dollars [%s]\n", row[tx_ID], row[tx_UsdEquivalent])
 		}
-	case "UnlockingTermDeposit":
-	case "Unlocking Term Deposit":
+	case "UnlockingTermDeposit", "Unlocking Term Deposit":
 		// UnlockingTermDeposit represents moving a token from the long term wallet into a normal wallet at the end of a term period.
 		// This line generates no output and is checked purely to ensure that the format is understood and has not changed.
 		// Input/Output Currency must be identical
 		if row[tx_InputCurrency] != row[tx_OutputCurrency] {
-			errorOutput += fmt.Sprintf("TX %s: UnlockingTermDeposit currency error: input: %s, output: %s\n", row[tx_ID], row[tx_InputCurrency], row[tx_InputCurrency])
+			errorOutput += fmt.Sprintf("TX %s: UnlockingTermDeposit currency error: input: %s, output: %s\n", row[tx_ID], row[tx_InputCurrency], row[tx_OutputCurrency])
 		}
 		// Input Amount and Output Amount must be identical.
 		if row[tx_InputAmount] != row[tx_OutputAmount] {
@@ -340,8 +338,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 			errorOutput += fmt.Sprintf("TX %s: UnlockingTermDeposit not in dollars [%s]\n", row[tx_ID], row[tx_UsdEquivalent])
 		}
 
-	case "FixedTermInterest":
-	case "Fixed Term Interest":
+	case "FixedTermInterest", "Fixed Term Interest":
 		// "FixedTermInterest" is a staking reward that happens in a "Long Term Wallet".
 		// This is handled almost identically to "Interest".
 		fallthrough
@@ -497,10 +494,10 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 			errorOutput += fmt.Sprintf("TX %s: Exchange Input Currency format error: %s\n", row[tx_ID], row[tx_InputCurrency])
 		}
 
-		if amountStartingToken[0:1] != "-" {
+                if len(tokens) == 1 && amountStartingToken[0:1] != "-" {
 			errorOutput += fmt.Sprintf("TX %s: Exchange input amount error: expected -ve amount but found: %s\n", row[tx_ID], amountStartingToken)
 		}
-
+                
 		// Double check that the "USD equivalent" is stated in USD
 		if row[tx_UsdEquivalent][0] != '$' {
 			errorOutput += fmt.Sprintf("TX %s: Deposit not in dollars [%s]\n", row[tx_ID], row[tx_UsdEquivalent])
@@ -529,8 +526,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 		// TBD - list once things are separated by currency
 		//// output = append(output, entry)
 		//// fmt.Printf("NOT outputting %s: %s\n", row[1], entry)
-	case "ExchangeToWithdraw":
-	case "Exchange To Withdraw":
+	case "ExchangeToWithdraw", "Exchange To Withdraw":
 		// ExchangeToWithDraw represents the first of two operations that are involved in removing funds from NEXO.
 		// This transaction records a 1:1 converion of GBPX to GBP.
 		// There should be a correspodning (later) matching WithdrawExchanged that records the actual removal of the funds.
@@ -581,8 +577,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 		// Make a seep copy of a slice using the technique suggested here: https://github.com/golang/go/wiki/SliceTricks
 		rowCopy := append(make([]string, 0, len(row)), row...)
 		*exchangeToWithdraw = append(*exchangeToWithdraw, rowCopy) // Add the record to the FIFO
-	case "WithdrawExchanged":
-	case "Withdraw Exchanged":
+	case "WithdrawExchanged", "Withdraw Exchanged":
 		// WithdrawExchanged represents the second of two operations that are involved in removing funds from NEXO.
 		// This transaction records the actual withdrawal of GBP from NEXO.
 		// There should be a corresponding (earlier) matching ExchangeToWithdraw.
@@ -604,7 +599,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 		if row[tx_Details] != "approved / GBP withdrawal" {
 			errorOutput += fmt.Sprintf("TX %s: ExchangeToWithdraw details invalid [%s]\n", row[tx_ID], row[tx_Details])
 		}
-		if len(*exchangeToWithdraw) < 0 {
+		if len(*exchangeToWithdraw) == 0 {
 			errorOutput += fmt.Sprintf("TX %s: WithdrawExchanged with no matching ExchangeToWithdraw\n", row[tx_ID])
 		} else {
 			matchingExchangeToWithdraw := (*exchangeToWithdraw)[0] // Get the presumed matching record
@@ -623,8 +618,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 			}
 		}
 		// Nothing needs to be recorded for a removal of fiat from NEXO
-	case "DepositToExchange":
-	case "Deposit To Exchange":
+	case "DepositToExchange", "Deposit To Exchange":
 		// DepositToExchange represents the first of two operations that are involved in adding funds to NEXO.
 		// There should be a correspodning (later) matching ExchangeDepositedOn that records the actual deposit of the funds.
 		// For now it is assumed that the corresponding WithdrawExchanged records occur in the same order as the corresponding
@@ -648,8 +642,7 @@ func convertSingleTransaction(row []string, output *map[string][][]string, excha
 		// Make a keep copy of a slice using the technique suggested here: https://github.com/golang/go/wiki/SliceTricks
 		rowCopy := append(make([]string, 0, len(row)), row...)
 		*depositToExchange = append(*depositToExchange, rowCopy) // Add the record to the FIFO
-	case "ExchangeDepositedOn":
-	case "Exchange Deposited On":
+	case "ExchangeDepositedOn", "Exchange Deposited On":
 		// ExchangeDepositedOn represents the second of two operations that are involved in depositing funds on NEXO.
 		// This transaction records the actual deposit of GBP on NEXO.
 		// There should be a corresponding (earlier) matching DepositToExchange.
