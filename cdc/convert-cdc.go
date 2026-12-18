@@ -71,6 +71,10 @@ func convertTransactions(transactions [][]string) [][]string {
 	// The first element must match this exactly otherwise the format may have changed:
 	expectedFirstRow := []string{"Timestamp (UTC)", "Transaction Description", "Currency", "Amount", "To Currency", "To Amount", "Native Currency", "Native Amount", "Native Amount (in USD)", "Transaction Kind", "Transaction Hash"}
 
+	if len(transactions) == 0 {
+		log.Fatalf("Input CSV contains no rows")
+	}
+
 	firstRow := transactions[0]
 
 	if !testSlicesEqual(firstRow, expectedFirstRow) {
@@ -81,18 +85,23 @@ func convertTransactions(transactions [][]string) [][]string {
 
 	for i, row := range transactions[1:] {
 		csvRowIndex := i + 2
+		if len(row) != len(expectedFirstRow) {
+			log.Fatalf("In row %d, expected %d columns but found %d", csvRowIndex, len(expectedFirstRow), len(row))
+		}
 		exchangeTime := row[0]
 		description := row[1]
 		currency := row[2]
 		amount := row[3]
-		toCurrency := row[4]
 		toAmount := row[5]
 		nativeCurrency := row[6]
 		nativeAmount := row[7]
 		//nativeAmountUSD := row[8]
 		kind := row[9]
 
-		ukTime := convertUtcToUKTime(exchangeTime)
+		ukTime, err := convertUtcToUKTime(exchangeTime)
+		if err != nil {
+			log.Fatalf("In row %d, invalid UTC timestamp %q: %s", csvRowIndex, exchangeTime, err)
+		}
 
 		if description == "Sign-up Bonus Unlocked" {
 			// This entry refers to a reward given for using someone's signup code or given when someone else uses your signup code.
@@ -123,6 +132,9 @@ func convertTransactions(transactions [][]string) [][]string {
 			// TODO check that the deposited token matches 'currency'
 			// This will result in a TRANSFER-IN entry
 			fields := strings.Fields(description)
+			if len(fields) == 0 {
+				log.Fatalf("In row %d, malformed deposit description %q", csvRowIndex, description)
+			}
 			depositCurrency := fields[0]
 			if !areRowValuesAcceptable(csvRowIndex, row, currency, depositCurrency, nativeCurrency, "GBP", kind, "crypto_deposit", "", "") {
 				fmt.Println("Bad value seen (* Deposit)")
@@ -138,23 +150,26 @@ func convertTransactions(transactions [][]string) [][]string {
 			// If the trasaction kind is "crypto_exchange", this entry represents a swap from one cryptocurrency to another (e.g. USDC to BTC).
 			// Currently all such entries are from GBP to another currency and represent a simple purchase, so the checks are hard-coded to expect GBP.
 			fields := strings.Fields(description)
+			if len(fields) < 3 {
+				log.Fatalf("In row %d, malformed exchange description %q", csvRowIndex, description)
+			}
 			convertFromCurrency := fields[0]
 			convertToCurrency := fields[2]
 			if kind == "viban_purchase" {
-				if !areRowValuesAcceptable(csvRowIndex, row, currency, "GBP", nativeCurrency, convertFromCurrency, kind, "viban_purchase", "", "") || (currency != convertFromCurrency) || (toCurrency != convertToCurrency) {
+				if !areRowValuesAcceptable(csvRowIndex, row, currency, "GBP", nativeCurrency, convertFromCurrency, kind, "viban_purchase", convertToCurrency, toAmount) || (currency != convertFromCurrency) {
 					fmt.Println("Bad value seen (-> exchange [viban_purchase])")
 					entry := []string{"**BAD DATA**", "crypto.com App", exchangeTime, ukTime, toAmount, "", "", "", nativeAmount, "", "", "", "", "BUY **BAD DATA**"}
-					output[currency] = append(output[convertToCurrency], entry)
+					output[convertToCurrency] = append(output[convertToCurrency], entry)
 				} else {
 					entry := []string{"", "crypto.com App", exchangeTime, ukTime, toAmount, "", "", "", nativeAmount, "", "", "", "", "BUY"}
 					output[convertToCurrency] = append(output[convertToCurrency], entry)
 				}
 			} else if kind == "crypto_exchange" {
-				if !areRowValuesAcceptable(csvRowIndex, row, currency, convertFromCurrency, nativeCurrency, "GBP", kind, "crypto_exchange", "", "") ||
-					(currency != convertFromCurrency) || (toCurrency != convertToCurrency) || (amount[0:1] != "-") {
+				if !areRowValuesAcceptable(csvRowIndex, row, currency, convertFromCurrency, nativeCurrency, "GBP", kind, "crypto_exchange", convertToCurrency, toAmount) ||
+					(currency != convertFromCurrency) || amount == "" || amount[0] != '-' {
 					fmt.Println("Bad value seen (-> exchange [crypto_exchange])")
 					entry := []string{"**BAD DATA**", "crypto.com App", exchangeTime, ukTime, toAmount, "", "", "", nativeAmount, "", "", "", "", "BUY **BAD DATA**"}
-					output[currency] = append(output[convertToCurrency], entry)
+					output[convertToCurrency] = append(output[convertToCurrency], entry)
 				} else {
 					// This is a SELL of "amount" of "convertFromCurrency" (note that "amount" must be a negative number)...
 					notes := fmt.Sprintf("Exchange %s %s -> %s %s (£%s)", amount[1:], convertFromCurrency, toAmount, convertToCurrency, toAmount)
@@ -171,7 +186,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			} else {
 				fmt.Println("Bad value seen (-> exchange [UNKNOWN])")
 				entry := []string{"**BAD DATA**", "crypto.com App", exchangeTime, ukTime, toAmount, "", "", "", nativeAmount, "", "", "", "", "BUY **BAD DATA**"}
-				output[currency] = append(output[convertToCurrency], entry)
+				output[convertToCurrency] = append(output[convertToCurrency], entry)
 
 			}
 		} else if (description == "CRO Stake Rewards") || (description == "CRO Lockup Rewards") {
@@ -243,6 +258,9 @@ func convertTransactions(transactions [][]string) [][]string {
 		} else if strings.HasPrefix(description, "Withdraw ") {
 			// This represents the transfer of a cyrptocurrency to another wallet
 			fields := strings.Fields(description)
+			if len(fields) < 2 {
+				log.Fatalf("In row %d, malformed withdrawal description %q", csvRowIndex, description)
+			}
 			withdrawCurrency := fields[1]
 
 			// Check the required values are as expected
@@ -374,27 +392,22 @@ func testSlicesEqual(a, b []string) bool {
 // 2023 	26 March 	29 October
 //
 // In practice the next BST date is in NOV-2021 so at least until 27-MAR-2022 no conversion needs to happen until then.
-func convertUtcToUKTime(utcTime string) string {
-	layout := "2006-01-02 15:04:05"
+func convertUtcToUKTime(utcTime string) (string, error) {
+	const layout = "2006-01-02 15:04:05"
 	t, err := time.Parse(layout, utcTime)
 	if err != nil {
-		fmt.Println(err)
+		return "", err
 	}
-	//	nextBST := time.Date(2022, 3, 27, 1, 0, 0, 0, time.UTC)
-	//	if t.After(nextBST) {
-	//		t = t.Add(time.Hour * 1)
-	//		log.Fatalf("Adjust code to handle incursion into 2022 BST")
-	//	}
-	result := t.Format(layout)
+	location, err := time.LoadLocation("Europe/London")
 	if err != nil {
-		fmt.Println(err)
+		return "", err
 	}
-	return result
+	return t.In(location).Format(layout), nil
 }
 
 // Check the supplied row values match expected values.
 // In the event of a problem, write to stdout and return false (i.e. not OK)
-func areRowValuesAcceptable(csvRow int, row []string, currency string, expectedCurrency string, nativeCurrency string, expectedNativeCurrency string, kind string, expectedKind string, toCurrency string, toAmount string) bool {
+func areRowValuesAcceptable(csvRow int, row []string, currency string, expectedCurrency string, nativeCurrency string, expectedNativeCurrency string, kind string, expectedKind string, expectedToCurrency string, expectedToAmount string) bool {
 	ok := true
 	if currency != expectedCurrency {
 		fmt.Printf("In row %d, expected currency %s but found %s [%s]\n", csvRow, expectedCurrency, currency, row)
@@ -408,12 +421,12 @@ func areRowValuesAcceptable(csvRow int, row []string, currency string, expectedC
 		fmt.Printf("In row %d, expected 'Kind' to be %s but found %s [%s]\n", csvRow, expectedKind, kind, row)
 		ok = false
 	}
-	if toCurrency != "" {
-		fmt.Printf("In row %d, expected 'toCurrency' to be blank but found <%s> [%s]\n", csvRow, toCurrency, row)
+	if row[4] != expectedToCurrency {
+		fmt.Printf("In row %d, expected 'To Currency' %s but found %s [%s]\n", csvRow, expectedToCurrency, row[4], row)
 		ok = false
 	}
-	if toAmount != "" {
-		fmt.Printf("In row %d, expected 'toAmount' to be blank but found <%s> [%s]\n", csvRow, toAmount, row)
+	if row[5] != expectedToAmount {
+		fmt.Printf("In row %d, expected 'To Amount' %s but found %s [%s]\n", csvRow, expectedToAmount, row[5], row)
 		ok = false
 	}
 	return ok
