@@ -164,7 +164,7 @@ func testCDCRawRowWithTimestamp(timestamp, description, currency, amount, toCurr
 	return []string{timestamp, description, currency, amount, toCurrency, toAmount, nativeCurrency, nativeAmount, "", kind, "test-hash"}
 }
 
-func testCDCEntriesByCurrency(data [][]string) map[string][][]string {
+func testCDCEntriesByCurrency(data [][]string, err error) map[string][][]string {
 	entries := make(map[string][][]string)
 	currentCurrency := ""
 	for _, row := range data {

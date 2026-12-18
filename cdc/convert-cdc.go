@@ -42,7 +42,10 @@ func main() {
 
 	transactions := readTransactions(transactionsFilename)
 
-	convertedTransactions := convertTransactions(transactions)
+	convertedTransactions, err := convertTransactions(transactions)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	writeConvertedTransactions(outputFile, convertedTransactions)
 }
@@ -67,18 +70,18 @@ func readTransactions(name string) [][]string {
 // Works through every line of the input transactions file and converts each to the expected format or discards it.
 // Every line of the input file is parsed even though not all of them produce a corresponding line in the output file.
 // At the end each cryptocurrency's data is gathered together in forward time order (crypto.com lists transactions in reverse time order).
-func convertTransactions(transactions [][]string) [][]string {
+func convertTransactions(transactions [][]string) ([][]string, error) {
 	// The first element must match this exactly otherwise the format may have changed:
 	expectedFirstRow := []string{"Timestamp (UTC)", "Transaction Description", "Currency", "Amount", "To Currency", "To Amount", "Native Currency", "Native Amount", "Native Amount (in USD)", "Transaction Kind", "Transaction Hash"}
 
 	if len(transactions) == 0 {
-		log.Fatalf("Input CSV contains no rows")
+		return nil, fmt.Errorf("input CSV contains no rows")
 	}
 
 	firstRow := transactions[0]
 
 	if !testSlicesEqual(firstRow, expectedFirstRow) {
-		log.Fatalf("First row fails to match")
+		return nil, fmt.Errorf("first row does not match the expected CSV header")
 	}
 
 	output := make(map[string][][]string, 0)
@@ -86,7 +89,7 @@ func convertTransactions(transactions [][]string) [][]string {
 	for i, row := range transactions[1:] {
 		csvRowIndex := i + 2
 		if len(row) != len(expectedFirstRow) {
-			log.Fatalf("In row %d, expected %d columns but found %d", csvRowIndex, len(expectedFirstRow), len(row))
+			return nil, fmt.Errorf("in row %d, expected %d columns but found %d", csvRowIndex, len(expectedFirstRow), len(row))
 		}
 		exchangeTime := row[0]
 		description := row[1]
@@ -100,7 +103,7 @@ func convertTransactions(transactions [][]string) [][]string {
 
 		ukTime, err := convertUtcToUKTime(exchangeTime)
 		if err != nil {
-			log.Fatalf("In row %d, invalid UTC timestamp %q: %s", csvRowIndex, exchangeTime, err)
+			return nil, fmt.Errorf("in row %d, invalid UTC timestamp %q: %w", csvRowIndex, exchangeTime, err)
 		}
 
 		if description == "Sign-up Bonus Unlocked" {
@@ -133,7 +136,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			// This will result in a TRANSFER-IN entry
 			fields := strings.Fields(description)
 			if len(fields) == 0 {
-				log.Fatalf("In row %d, malformed deposit description %q", csvRowIndex, description)
+				return nil, fmt.Errorf("in row %d, malformed deposit description %q", csvRowIndex, description)
 			}
 			depositCurrency := fields[0]
 			if !areRowValuesAcceptable(csvRowIndex, row, currency, depositCurrency, nativeCurrency, "GBP", kind, "crypto_deposit", "", "") {
@@ -151,7 +154,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			// Currently all such entries are from GBP to another currency and represent a simple purchase, so the checks are hard-coded to expect GBP.
 			fields := strings.Fields(description)
 			if len(fields) < 3 {
-				log.Fatalf("In row %d, malformed exchange description %q", csvRowIndex, description)
+				return nil, fmt.Errorf("in row %d, malformed exchange description %q", csvRowIndex, description)
 			}
 			convertFromCurrency := fields[0]
 			convertToCurrency := fields[2]
@@ -259,7 +262,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			// This represents the transfer of a cyrptocurrency to another wallet
 			fields := strings.Fields(description)
 			if len(fields) < 2 {
-				log.Fatalf("In row %d, malformed withdrawal description %q", csvRowIndex, description)
+				return nil, fmt.Errorf("in row %d, malformed withdrawal description %q", csvRowIndex, description)
 			}
 			withdrawCurrency := fields[1]
 
@@ -341,7 +344,7 @@ func convertTransactions(transactions [][]string) [][]string {
 		finalOutput = append(finalOutput, []string{"", ""})
 	}
 
-	return finalOutput
+	return finalOutput, nil
 }
 
 // Writes out the accumulated data to the output file in CSV format
