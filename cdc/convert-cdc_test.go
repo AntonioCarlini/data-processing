@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestConvertUtcToUKTime(t *testing.T) {
 	tests := []struct {
@@ -98,15 +101,104 @@ func TestAreRowValuesAcceptable(t *testing.T) {
 	}
 }
 
+func TestConvertTransactionsRejectsInvalidInput(t *testing.T) {
+	validHeader := testCDCHeader()
+
+	tests := []struct {
+		name       string
+		input      [][]string
+		wantErrors []string
+	}{
+		{
+			name:       "empty input",
+			input:      nil,
+			wantErrors: []string{"input CSV contains no rows"},
+		},
+		{
+			name: "unexpected header",
+			input: [][]string{
+				{"Timestamp", "Description"},
+			},
+			wantErrors: []string{"first row does not match the expected CSV header"},
+		},
+		{
+			name: "row has too few columns",
+			input: [][]string{
+				validHeader,
+				testCDCRawRow("GBP", "BTC", "0.01")[:10],
+			},
+			wantErrors: []string{"in row 2", "expected 11 columns", "found 10"},
+		},
+		{
+			name: "row has too many columns",
+			input: [][]string{
+				validHeader,
+				append(testCDCRawRow("GBP", "BTC", "0.01"), "unexpected column"),
+			},
+			wantErrors: []string{"in row 2", "expected 11 columns", "found 12"},
+		},
+		{
+			name: "invalid timestamp",
+			input: [][]string{
+				validHeader,
+				testCDCRawRowWithTimestamp(
+					"not-a-timestamp", "test transaction", "GBP", "1",
+					"", "", "GBP", "1", "test_kind",
+				),
+			},
+			wantErrors: []string{"in row 2", "invalid UTC timestamp", "not-a-timestamp"},
+		},
+		{
+			name: "malformed exchange description",
+			input: [][]string{
+				validHeader,
+				testCDCRawRowWithTimestamp(
+					"2024-01-15 12:00:00", " -> ", "BTC", "-0.1",
+					"ETH", "1.5", "GBP", "-200", "crypto_exchange",
+				),
+			},
+			wantErrors: []string{"in row 2", "malformed exchange description", " -> "},
+		},
+		{
+			name: "malformed withdrawal description",
+			input: [][]string{
+				validHeader,
+				testCDCRawRowWithTimestamp(
+					"2024-01-15 12:00:00", "Withdraw ", "BTC", "-0.1",
+					"", "", "GBP", "-200", "crypto_withdrawal",
+				),
+			},
+			wantErrors: []string{"in row 2", "malformed withdrawal description", "Withdraw "},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output, err := convertTransactions(tt.input)
+			if err == nil {
+				t.Fatalf("convertTransactions() error = nil, want an error")
+			}
+			if output != nil {
+				t.Errorf("convertTransactions() output = %#v, want nil on error", output)
+			}
+			for _, want := range tt.wantErrors {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not contain %q", err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestConvertTransactionsExchangeEntries(t *testing.T) {
 	transactions := [][]string{
-		{"Timestamp (UTC)", "Transaction Description", "Currency", "Amount", "To Currency", "To Amount", "Native Currency", "Native Amount", "Native Amount (in USD)", "Transaction Kind", "Transaction Hash"},
+		testCDCHeader(),
 		testCDCRawRowWithTimestamp("2024-01-03 12:00:00", "BTC -> ETH", "BTC", "-0.1", "ETH", "1.5", "GBP", "-200", "crypto_exchange"),
 		testCDCRawRowWithTimestamp("2024-01-02 12:00:00", "GBP -> BTC", "GBP", "-100", "BTC", "0.02", "GBP", "-100", "viban_purchase"),
 		testCDCRawRowWithTimestamp("2024-01-01 12:00:00", "GBP -> BTC", "GBP", "-50", "BTC", "0.01", "GBP", "-50", "viban_purchase"),
 	}
 
-	entries := testCDCEntriesByCurrency(convertTransactions(transactions))
+	entries := testCDCEntriesByCurrency(t, transactions)
 	btc := entries["BTC"]
 	if len(btc) != 3 {
 		t.Fatalf("got %d BTC entries, want 3", len(btc))
@@ -136,11 +228,11 @@ func TestConvertTransactionsExchangeEntries(t *testing.T) {
 
 func TestConvertTransactionsBadCryptoExchangeUsesDestinationCurrency(t *testing.T) {
 	transactions := [][]string{
-		{"Timestamp (UTC)", "Transaction Description", "Currency", "Amount", "To Currency", "To Amount", "Native Currency", "Native Amount", "Native Amount (in USD)", "Transaction Kind", "Transaction Hash"},
+		testCDCHeader(),
 		testCDCRawRowWithTimestamp("2024-01-03 12:00:00", "BTC -> ETH", "BTC", "0.1", "ETH", "1.5", "GBP", "200", "crypto_exchange"),
 	}
 
-	entries := testCDCEntriesByCurrency(convertTransactions(transactions))
+	entries := testCDCEntriesByCurrency(t, transactions)
 	if len(entries["BTC"]) != 0 {
 		t.Errorf("got %d BTC entries, want none", len(entries["BTC"]))
 	}
@@ -150,6 +242,14 @@ func TestConvertTransactionsBadCryptoExchangeUsesDestinationCurrency(t *testing.
 	}
 	if eth[0][13] != "BUY **BAD DATA**" {
 		t.Errorf("got entry type %q, want BUY **BAD DATA**", eth[0][13])
+	}
+}
+
+func testCDCHeader() []string {
+	return []string{
+		"Timestamp (UTC)", "Transaction Description", "Currency", "Amount",
+		"To Currency", "To Amount", "Native Currency", "Native Amount",
+		"Native Amount (in USD)", "Transaction Kind", "Transaction Hash",
 	}
 }
 
@@ -164,7 +264,13 @@ func testCDCRawRowWithTimestamp(timestamp, description, currency, amount, toCurr
 	return []string{timestamp, description, currency, amount, toCurrency, toAmount, nativeCurrency, nativeAmount, "", kind, "test-hash"}
 }
 
-func testCDCEntriesByCurrency(data [][]string, err error) map[string][][]string {
+func testCDCEntriesByCurrency(t testing.TB, transactions [][]string) map[string][][]string {
+	t.Helper()
+	data, err := convertTransactions(transactions)
+	if err != nil {
+		t.Fatalf("convertTransactions() returned an unexpected error: %v", err)
+	}
+
 	entries := make(map[string][][]string)
 	currentCurrency := ""
 	for _, row := range data {
