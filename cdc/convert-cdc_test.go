@@ -170,6 +170,17 @@ func TestConvertTransactionsRejectsInvalidInput(t *testing.T) {
 			},
 			wantErrors: []string{"in row 2", "malformed withdrawal description", "Withdraw "},
 		},
+		{
+			name: "malformed deposit description",
+			input: [][]string{
+				validHeader,
+				testCDCRawRowWithTimestamp(
+					"2024-01-15 12:00:00", " Deposit", "ETH", "1",
+					"", "", "GBP", "1", "crypto_deposit",
+				),
+			},
+			wantErrors: []string{"in row 2", "malformed deposit description", " Deposit"},
+		},
 	}
 
 	for _, tt := range tests {
