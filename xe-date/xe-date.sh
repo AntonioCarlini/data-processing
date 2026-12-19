@@ -17,9 +17,23 @@
 # The result is written to stdout as "date,,value", so that a CSV file of successive data
 # can be built up.
 fetch_and_display_usd_gbp_for_date() {
-    gbp=$(wget  -q -O - "https://www.xe.com/currencytables/?from=USD&date=$1#table-section" |
-    grep -E 'GBP<\/a><\/th><td>British Pound<\/td><td>[[:digit:]]+' |
-    sed -rn 's/(.*)(GBP<\/a><\/th><td>British Pound<\/td><td>)([\.[:digit:]]+)(.*)/\3/p')
+    local page
+    local gbp
+
+    if ! page=$(wget -q -O - "https://www.xe.com/currencytables/?from=USD&date=$1#table-section"); then
+        echo "Failed to retrieve XE exchange rates for $1" >&2
+        return 1
+    fi
+
+    gbp=$(printf '%s\n' "${page}" |
+        grep -E 'GBP<\/a><\/th><td>British Pound<\/td><td>[[:digit:]]+' |
+        sed -rn 's/(.*)(GBP<\/a><\/th><td>British Pound<\/td><td>)([\.[:digit:]]+)(.*)/\3/p')
+
+    if [[ ! "${gbp}" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+        echo "Could not extract a valid USD-to-GBP rate for $1" >&2
+        return 1
+    fi
+
     echo "$1,,${gbp}"
 }
 
@@ -48,26 +62,30 @@ main() {
         start_date=$(date "+%Y-%m-%d" -d "${req_start_date}")
         if [[ "${start_date}" != "${req_start_date}" ]]; then
             echo "Unrecognised start date ${req_start_date}, please use the format YYYY-MM-DD"
+            error=1
         fi
     fi
 
     if [[ $# -eq 2 ]]; then
         req_end_date=$2
         if ! date "+%Y-%m-%d" -d "${req_end_date}" > /dev/null  2>&1; then
-            echo "Invalid start date [${req_end_date}], please use the format YYYY-MM-DD"
+            echo "Invalid end date [${req_end_date}], please use the format YYYY-MM-DD"
             error=1
         else
             end_date=$(date "+%Y-%m-%d" -d "${req_end_date}")
             if [[ "${end_date}" != "${req_end_date}" ]]; then
                 echo "Unrecognised end date ${req_end_date}, please use the format YYYY-MM-DD"
+                error=1
             fi
         fi
 
-        start_seconds=$(date "+%s" -d "${start_date}")
-        end_seconds=$(date "+%s" -d "${end_date}")
-        if [[ ${start_seconds} -gt ${end_seconds} ]]; then
-            echo "Start date (${start_date}) must not be beyond end date (${end_date})"
-            error=1
+        if [[ ${error} -eq 0 ]]; then
+            start_seconds=$(date "+%s" -d "${start_date}")
+            end_seconds=$(date "+%s" -d "${end_date}")
+            if [[ ${start_seconds} -gt ${end_seconds} ]]; then
+                echo "Start date (${start_date}) must not be beyond end date (${end_date})"
+                error=1
+            fi
         fi
     fi
 
@@ -78,7 +96,9 @@ main() {
     fi
 
     # Always perform a lookup for the start date
-    fetch_and_display_usd_gbp_for_date "${start_date}"
+    if ! fetch_and_display_usd_gbp_for_date "${start_date}"; then
+        exit 3
+    fi
     # Stop if no end date was specified (i.e. perform only one lookup for the start date).
     if [[ "${end_date}" == "" ]]; then
         exit 0
@@ -87,8 +107,11 @@ main() {
     next_date="${start_date}"
     until [[ "${next_date}" == "${end_date}" ]]
     do
+        sleep 1
         next_date=$(date "+%Y-%m-%d" -d "${next_date} next day")
-        fetch_and_display_usd_gbp_for_date "${next_date}"
+        if ! fetch_and_display_usd_gbp_for_date "${next_date}"; then
+            exit 3
+        fi
     done
 
     #fetch_date 2022-03-03
