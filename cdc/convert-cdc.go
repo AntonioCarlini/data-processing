@@ -135,7 +135,7 @@ func convertTransactions(transactions [][]string) ([][]string, error) {
 			// TODO check that the deposited token matches 'currency'
 			// This will result in a TRANSFER-IN entry
 			fields := strings.Fields(description)
-			if len(fields) == 0 {
+			if len(fields) < 2 {
 				return nil, fmt.Errorf("in row %d, malformed deposit description %q", csvRowIndex, description)
 			}
 			depositCurrency := fields[0]
