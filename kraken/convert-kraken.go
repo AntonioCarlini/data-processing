@@ -784,14 +784,14 @@ func loadPriceData(priceDataDir string) {
 func loadPriceDataForCoin(c string, priceFile string) {
 	f, err := os.Open(priceFile)
 	if err != nil {
-		log.Fatalf("Unable to read input price file %s", priceFile, err)
+		log.Fatalf("Unable to read input price file %s: %v", priceFile, err)
 	}
 	defer f.Close()
 
 	csvReader := csv.NewReader(f)
 	data, err := csvReader.ReadAll()
 	if err != nil {
-		log.Fatalf("Unable to parse file as CSV for %s", priceFile, err)
+		log.Fatalf("Unable to parse file as CSV for %s: %v", priceFile, err)
 	}
 	for line_num, entry := range data {
 		if line_num == 0 {
@@ -799,7 +799,7 @@ func loadPriceDataForCoin(c string, priceFile string) {
 		}
 		date, err := time.Parse("2006-01-02 15:04:05 UTC", entry[0])
 		if err != nil {
-			log.Fatalf("Invalid date (%s) on line %d of file %s\n", entry[0], line_num, priceFile, err)
+			log.Fatalf("Invalid date (%s) on line %d of file %s: %v\n", entry[0], line_num, priceFile, err)
 		}
 		cacheDate := date.Format("2006-01-02")
 		price64, err := strconv.ParseFloat(entry[1], 32)
