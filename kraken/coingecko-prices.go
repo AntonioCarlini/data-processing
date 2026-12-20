@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	coingecko "github.com/superoo7/go-gecko/v3"
 	"github.com/superoo7/go-gecko/v3/types"
 )
 
@@ -16,6 +17,7 @@ import (
 var daysOfPriceHistory = 540
 
 var perCoinHistoricalPrices map[string]map[string]float32
+var cg = coingecko.NewClient(nil)
 
 // This function is called to get a specific value
 // Cache results per token, held in a map using the coin symbol ("BTC") not the CG name ("bitcoin")
