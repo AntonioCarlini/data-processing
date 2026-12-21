@@ -747,3 +747,69 @@ func TestConvertTransactionsInvalidRowValues(t *testing.T) {
 		t.Error("expected output to contain a **BAD DATA** row")
 	}
 }
+
+func TestConvertTransactionsDeposits(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	tests := []struct {
+		name       string
+		asset      string
+		amount     string
+		wantType   string
+		wantOutput bool
+	}{
+		{
+			name:       "Bitcoin deposit",
+			asset:      "XXBT",
+			amount:     "0.5",
+			wantType:   "TRANSFER-IN",
+			wantOutput: true,
+		},
+		{
+			name:       "GBP deposit ignored",
+			asset:      "ZGBP",
+			amount:     "100",
+			wantOutput: false,
+		},
+		{
+			name:       "EUR deposit ignored",
+			asset:      "ZEUR",
+			amount:     "100",
+			wantOutput: false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := [][]string{
+				header,
+				{
+					"tx1", "ref1", "2021-10-21 12:00:00", "deposit", "",
+					"currency", "crypto", test.asset, "spot",
+					test.amount, "0", test.amount,
+				},
+			}
+
+			output, err := convertTransactions(input)
+			if err != nil {
+				t.Fatalf("convertTransactions() returned unexpected error: %v", err)
+			}
+
+			found := false
+			for _, row := range output {
+				if len(row) > 0 && row[len(row)-1] == test.wantType {
+					found = true
+					break
+				}
+			}
+
+			if found != test.wantOutput {
+				t.Errorf("TRANSFER-IN found = %t, want %t; output = %#v",
+					found, test.wantOutput, output)
+			}
+		})
+	}
+}
