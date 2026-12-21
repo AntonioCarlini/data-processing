@@ -480,3 +480,147 @@ func TestConvertKrakenTimeToUKTime(t *testing.T) {
 		})
 	}
 }
+
+func TestAreRowValuesAcceptable(t *testing.T) {
+	validEntry := ledger{
+		row:    1,
+		refid:  "REF123",
+		time:   "2021-10-21 12:00:00",
+		format: "deposit",
+		aclass: "currency",
+		asset:  "XXBT",
+		amount: "1.0",
+		fee:    "0",
+	}
+
+	tests := []struct {
+		name  string
+		entry ledger
+		want  bool
+	}{
+		{"valid entry", validEntry, true},
+
+		{"missing refid", func() ledger {
+			e := validEntry
+			e.refid = ""
+			return e
+		}(), false},
+
+		{"missing time", func() ledger {
+			e := validEntry
+			e.time = ""
+			return e
+		}(), false},
+
+		{"missing format", func() ledger {
+			e := validEntry
+			e.format = ""
+			return e
+		}(), false},
+
+		{"missing asset", func() ledger {
+			e := validEntry
+			e.asset = ""
+			return e
+		}(), false},
+
+		{"missing amount", func() ledger {
+			e := validEntry
+			e.amount = ""
+			return e
+		}(), false},
+
+		{"missing fee", func() ledger {
+			e := validEntry
+			e.fee = ""
+			return e
+		}(), false},
+
+		{"invalid asset class", func() ledger {
+			e := validEntry
+			e.aclass = "other"
+			return e
+		}(), false},
+
+		{"subtype on deposit", func() ledger {
+			e := validEntry
+			e.subtype = "reward"
+			return e
+		}(), false},
+
+		{"subtype on earn", func() ledger {
+			e := validEntry
+			e.format = "earn"
+			e.subtype = "reward"
+			return e
+		}(), true},
+
+		{"subtype on transfer", func() ledger {
+			e := validEntry
+			e.format = "transfer"
+			e.subtype = "spottostaking"
+			return e
+		}(), true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := areRowValuesAcceptable(test.entry)
+			if got != test.want {
+				t.Errorf("areRowValuesAcceptable() = %t, want %t",
+					got, test.want)
+			}
+		})
+	}
+}
+
+func TestIsFiatCurrency(t *testing.T) {
+	tests := []struct {
+		currency string
+		want     bool
+	}{
+		{"ZGBP", true},
+		{"ZEUR", true},
+		{"EUR.HOLD", true},
+		{"GBP", false},
+		{"EUR", false},
+		{"BTC", false},
+		{"", false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.currency, func(t *testing.T) {
+			got := isFiatCurrency(test.currency)
+			if got != test.want {
+				t.Errorf("isFiatCurrency(%q) = %t, want %t",
+					test.currency, got, test.want)
+			}
+		})
+	}
+}
+
+func TestSlicesEqual(t *testing.T) {
+	tests := []struct {
+		name string
+		a    []string
+		b    []string
+		want bool
+	}{
+		{"equal slices", []string{"a", "b"}, []string{"a", "b"}, true},
+		{"different values", []string{"a", "b"}, []string{"a", "c"}, false},
+		{"different lengths", []string{"a"}, []string{"a", "b"}, false},
+		{"both empty", []string{}, []string{}, true},
+		{"nil and empty", nil, []string{}, true},
+		{"both nil", nil, nil, true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := testSlicesEqual(test.a, test.b)
+			if got != test.want {
+				t.Errorf("testSlicesEqual() = %t, want %t",
+					got, test.want)
+			}
+		})
+	}
+}
