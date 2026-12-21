@@ -406,3 +406,77 @@ func TestCalculateSpendAsString(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertKrakenTimeToUKTime(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{
+			name:  "winter GMT",
+			input: "2021-01-15 12:00:00",
+			want:  "2021-01-15 12:00:00",
+		},
+		{
+			name:  "summer BST",
+			input: "2021-07-15 12:00:00",
+			want:  "2021-07-15 13:00:00",
+		},
+		{
+			name:  "spring transition before BST",
+			input: "2021-03-28 00:30:00",
+			want:  "2021-03-28 00:30:00",
+		},
+		{
+			name:  "spring transition after BST",
+			input: "2021-03-28 01:30:00",
+			want:  "2021-03-28 02:30:00",
+		},
+		{
+			name:  "autumn transition before GMT",
+			input: "2021-10-31 00:30:00",
+			want:  "2021-10-31 01:30:00",
+		},
+		{
+			name:  "autumn transition after GMT",
+			input: "2021-10-31 01:30:00",
+			want:  "2021-10-31 01:30:00",
+		},
+		{
+			name:    "invalid date",
+			input:   "not-a-date",
+			wantErr: true,
+		},
+		{
+			name:    "incorrect format",
+			input:   "2021-01-15",
+			wantErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := convertKrakenTimeToUKTime(test.input)
+
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("convertKrakenTimeToUKTime(%q): expected an error",
+						test.input)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("convertKrakenTimeToUKTime(%q): unexpected error: %v",
+					test.input, err)
+			}
+
+			if got != test.want {
+				t.Errorf("convertKrakenTimeToUKTime(%q) = %q, want %q",
+					test.input, got, test.want)
+			}
+		})
+	}
+}
