@@ -854,3 +854,84 @@ func TestConvertTransactionsUnsupportedTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertTransactionsIgnoredTypes(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	tests := []struct {
+		name    string
+		format  string
+		subtype string
+	}{
+		{
+			name:    "spot to staking transfer",
+			format:  "transfer",
+			subtype: "spottostaking",
+		},
+		{
+			name:    "staking from spot transfer",
+			format:  "transfer",
+			subtype: "stakingfromspot",
+		},
+		{
+			name:    "earn migration",
+			format:  "earn",
+			subtype: "migration",
+		},
+		{
+			name:    "earn deallocation",
+			format:  "earn",
+			subtype: "deallocation",
+		},
+		{
+			name:   "unknown transaction format",
+			format: "unknown",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := [][]string{
+				header,
+				{
+					"tx1", "ref1", "2021-10-21 12:00:00",
+					test.format, test.subtype, "currency", "crypto",
+					"XXBT", "spot", "0.5", "0", "0.5",
+				},
+			}
+
+			output, err := convertTransactions(input)
+			if err != nil {
+				t.Fatalf("convertTransactions() returned unexpected error: %v", err)
+			}
+
+			if len(output) != 0 {
+				t.Errorf("convertTransactions() output = %#v, want no transactions", output)
+			}
+		})
+	}
+}
+
+func TestConvertTransactionsUnmatchedSpend(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	input := [][]string{
+		header,
+		{
+			"tx1", "ref1", "2021-10-21 12:00:00",
+			"spend", "", "currency", "crypto",
+			"XXBT", "spot", "-0.5", "0", "0",
+		},
+	}
+
+	_, err := convertTransactions(input)
+	if err != nil {
+		t.Fatalf("convertTransactions() returned unexpected error: %v", err)
+	}
+}
