@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -620,6 +621,71 @@ func TestSlicesEqual(t *testing.T) {
 			if got != test.want {
 				t.Errorf("testSlicesEqual() = %t, want %t",
 					got, test.want)
+			}
+		})
+	}
+}
+
+func TestConvertTransactionsInputValidation(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	tests := []struct {
+		name    string
+		input   [][]string
+		wantErr string
+	}{
+		{
+			name:    "empty input",
+			input:   [][]string{},
+			wantErr: "input CSV is empty",
+		},
+		{
+			name: "incorrect header",
+			input: [][]string{
+				{
+					"txid", "refid", "time", "format", "subtype", "aclass",
+					"subclass", "asset", "wallet", "amount", "fee", "balance",
+				},
+			},
+			wantErr: "input CSV header does not match",
+		},
+		{
+			name: "row with too few columns",
+			input: [][]string{
+				header,
+				{"tx1", "ref1", "2021-10-21 12:00:00", "deposit"},
+			},
+			wantErr: "row 2: expected 12 columns, found 4",
+		},
+		{
+			name: "row with too many columns",
+			input: [][]string{
+				header,
+				{
+					"tx1", "ref1", "2021-10-21 12:00:00", "deposit",
+					"", "currency", "crypto", "BTC", "spot",
+					"1", "0", "1", "unexpected",
+				},
+			},
+			wantErr: "row 2: expected 12 columns, found 13",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := convertTransactions(test.input)
+
+			if err == nil {
+				t.Fatalf("convertTransactions() returned no error; wanted %q",
+					test.wantErr)
+			}
+
+			if !strings.Contains(err.Error(), test.wantErr) {
+				t.Errorf("convertTransactions() error = %q, want it to contain %q",
+					err.Error(), test.wantErr)
 			}
 		})
 	}
