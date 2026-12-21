@@ -5,7 +5,6 @@ package main
 
 import (
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
@@ -130,7 +129,7 @@ func FetchCoinPrices(coin string, days int, verbose bool) (map[string]float32, e
 	RateLimitCoinGeckoApiCalls(false)
 	data, err := cg.CoinsIDMarketChart(coin, "usd", strconv.Itoa(days))
 	if err != nil {
-		log.Fatal(err)
+		return nil, fmt.Errorf("CoinGecko market chart request for %s: %w", coin, err)
 	}
 
 	if verbose {
