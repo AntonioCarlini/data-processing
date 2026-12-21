@@ -161,6 +161,10 @@ func FetchCoinPrices(coin string, days int, verbose bool) (map[string]float32, e
 //
 // Dates are expected to be in ascending order with no gaps greater than two days.
 func ConvertTimePriceHistoryToDailyPriceHistory(history []types.ChartItem, verbose bool) (map[string]float32, error) {
+	if len(history) == 0 {
+		return nil, fmt.Errorf("price history is empty")
+	}
+
 	dayOfYear := -1              // start with an impossible value
 	var totalValue float32 = 0.0 // start with no daily total value
 	pricesCounted := 0           // no prices counted towards the total
