@@ -271,3 +271,52 @@ func TestConvertToPriceHistory(t *testing.T) {
 		}
 	}
 }
+
+func TestMakePenniesFromGBP(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected int
+		wantErr  bool
+	}{
+		{"whole pounds", "12", 1200, false},
+		{"two decimal places", "12.34", 1234, false},
+		{"one decimal place", "12.3", 1230, false},
+		{"no pounds", ".45", 45, false},
+		{"no pennies", "12.", 1200, false},
+		{"zero", "0", 0, false},
+		{"negative pounds", "-12", -1200, false},
+		{"negative amount", "-12.34", -1234, false},
+		{"negative one decimal place", "-12.3", -1230, false},
+		{"negative no pounds", "-.45", -45, false},
+		{"excess decimal places are truncated", "12.345", 1234, false},
+		{"negative excess decimal places are truncated", "-12.345", -1234, false},
+		{"empty pounds and pennies", ".", 0, false},
+		{"invalid pounds", "abc.12", 0, true},
+		{"invalid pennies", "12.ab", 0, true},
+		{"multiple decimal separators", "12.34.56", 0, true},
+		{"invalid negative pounds", "-abc.12", 0, true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := makePenniesFromGBP(test.input)
+
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("makePenniesFromGBP(%q): expected an error", test.input)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("makePenniesFromGBP(%q): unexpected error: %v", test.input, err)
+			}
+
+			if got != test.expected {
+				t.Errorf("makePenniesFromGBP(%q) = %d, want %d",
+					test.input, got, test.expected)
+			}
+		})
+	}
+}
