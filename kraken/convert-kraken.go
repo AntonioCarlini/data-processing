@@ -110,8 +110,8 @@ var spendable_tokens = map[string]struct{}{
 }
 
 // Open the input file, convert it to the output format and write it out in CSV format
-func main() {
 
+func main() {
 	cliHpdPath := flag.String("cache", "", "Directory that contains the historical price data (CSV)")
 	flag.Parse()
 
@@ -123,51 +123,58 @@ func main() {
 
 	inputs := flag.Args()
 	if len(inputs) != 2 {
-		log.Fatalf("Exactly 2 arguments required but %d supplied\n", len(inputs))
+		log.Fatalf("Exactly 2 arguments required but %d supplied", len(inputs))
 	}
 
-	loadPriceData(hpdFilename)
+	if err := loadPriceData(hpdFilename); err != nil {
+		log.Fatal(err)
+	}
 
-	transactionsFilename := flag.Arg(0)
-	outputFile := flag.Arg(1)
+	transactions, err := readTransactions(inputs[0])
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	transactions := readTransactions(transactionsFilename)
+	convertedTransactions, err := convertTransactions(transactions)
+	if err != nil {
+		log.Fatal(err)
+	}
 
-	convertedTransactions := convertTransactions(transactions)
-
-	writeConvertedTransactions(outputFile, convertedTransactions)
+	if err := writeConvertedTransactions(inputs[1], convertedTransactions); err != nil {
+		log.Fatal(err)
+	}
 
 	// TODO-price-lookup storeHistoricalPriceCache(hpcFilename)
 }
 
-func readTransactions(name string) [][]string {
+func readTransactions(name string) ([][]string, error) {
 	f, err := os.Open(name)
 	if err != nil {
-		log.Fatalf("Cannot open '%s': %s\n", name, err.Error())
+		return nil, fmt.Errorf("cannot open input file %q: %w", name, err)
 	}
 	defer f.Close()
 
 	r := csv.NewReader(f)
-
 	transactions, err := r.ReadAll()
 	if err != nil {
-		log.Fatalln("Cannot read CSV data:", err.Error())
+		return nil, fmt.Errorf("cannot read CSV data from %q: %w", name, err)
 	}
 
-	return transactions
+	return transactions, nil
 }
 
-// Works through every line of the input transactions file and converts each to the expected format or discards it.
-// Every line of the input file is parsed even though not all of them produce a corresponding line in the output file.
-// At the end each cryptocurrency's data is gathered together in forward time order (crypto.com lists transactions in reverse time order).
-func convertTransactions(transactions [][]string) [][]string {
+func convertTransactions(transactions [][]string) ([][]string, error) {
 	// The first element must match this exactly otherwise the format may have changed:
 	expectedFirstRow := []string{"txid", "refid", "time", "type", "subtype", "aclass", "subclass", "asset", "wallet", "amount", "fee", "balance"}
+
+	if len(transactions) == 0 {
+		return nil, fmt.Errorf("input CSV is empty")
+	}
 
 	firstRow := transactions[0]
 
 	if !testSlicesEqual(firstRow, expectedFirstRow) {
-		log.Fatalf("First row fails to match")
+		return nil, fmt.Errorf("input CSV header does not match the expected Kraken ledger format")
 	}
 
 	output := make(map[string][][]string, 0)
@@ -189,9 +196,16 @@ func convertTransactions(transactions [][]string) [][]string {
 
 	for i, row := range transactions[1:] {
 		csvRowIndex := i + 2
+		if len(row) != len(expectedFirstRow) {
+			return nil, fmt.Errorf("row %d: expected %d columns, found %d",
+				csvRowIndex, len(expectedFirstRow), len(row))
+		}
 		entry := ledger{csvRowIndex, row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8], row[9], row[10], row[11]}
 
-		ukTime := convertKrakenTimeToUKTime(entry.time)
+		ukTime, err := convertKrakenTimeToUKTime(entry.time)
+		if err != nil {
+			return nil, fmt.Errorf("row %d: %w", entry.row, err)
+		}
 		rowValuesAcceptable := areRowValuesAcceptable(entry)
 
 		switch entry.format {
@@ -246,7 +260,11 @@ func convertTransactions(transactions [][]string) [][]string {
 					// The spend in fiat currency is not known, so both the SELL and BUY will have to be calculated manually
 					// As a starting point, find the value of the purchased currentcy and use that for both.
 					// That should produce a reasonable value for the amount received for the initial token minus costs
-					tokenValueFloat32, _ := LookupHistoricalTokenValue(entry.asset, entry.time)
+					tokenValueFloat32, err := LookupHistoricalTokenValue(entry.asset, entry.time)
+					if err != nil {
+						return nil, fmt.Errorf("row %d: looking up value for %s: %w",
+							entry.row, entry.asset, err)
+					}
 					amount, err := strconv.ParseFloat(entry.amount, 32)
 					if err != nil {
 						fmt.Printf("Saw invalid token amount (%s) on row %d\n", entry.amount, entry.row)
@@ -254,7 +272,10 @@ func convertTransactions(transactions [][]string) [][]string {
 					}
 					tokenPriceUSD = fmt.Sprintf("%f", tokenValueFloat32)
 					totalSpendUSD = fmt.Sprintf("%f", tokenValueFloat32*float32(amount))
-					ukSpendTime := convertKrakenTimeToUKTime(spend.time)
+					ukSpendTime, err := convertKrakenTimeToUKTime(spend.time)
+					if err != nil {
+						return nil, fmt.Errorf("row %d: %w", spend.row, err)
+					}
 					if valid {
 						data := []string{"", "Kraken", spend.time, ukSpendTime, spend.amount, "", totalSpendUSD, "", "", "", "", "", "", "SELL", "", "", "", "", "", "", "", "", "", note}
 						output[spend.asset] = append(output[spend.asset], data)
@@ -307,7 +328,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			if valid {
 				tokenValueFloat32, err := LookupHistoricalTokenValue(stakedCurrency, entry.time)
 				if err != nil {
-					log.Fatal(err)
+					return nil, err
 				}
 				tokenValue := fmt.Sprintf("%f", tokenValueFloat32)
 				data := []string{"", "Kraken", entry.time, ukTime, entry.amount, tokenValue, "", "", "", "", "", "", "", "STAKING"}
@@ -354,8 +375,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			} else if entry.subtype == "spotfromfutures" {
 				// Since at least late 2024 this transaction type may have changed and so may no longer be handled correctly.
 				// Do not remove the log.fatal() without verifying transaction handling and correcting if necessary.
-				log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
-
+				return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 				if _, found := pendingTokenDeposits[entry.refid]; !found {
 					fmt.Printf("transfer spotfromfutures with no matching deposit on row %d\n", entry.row)
 				} else {
@@ -364,8 +384,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			} else if entry.subtype == "stakingtospot" {
 				// Since at least late 2024 this transaction type may have changed and so may no longer be handled correctly.
 				// Do not remove the log.fatal() without verifying transaction handling and correcting if necessary.
-				log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
-
+				return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 				// This seems to represent a withdrawl from staking
 				// TODO this should match a withdrawl and should involve a .S currency
 				valid := true
@@ -380,15 +399,13 @@ func convertTransactions(transactions [][]string) [][]string {
 			} else if entry.subtype == "spotfromstaking" {
 				// Since at least late 2024 this transaction type may have changed and so may no longer be handled correctly.
 				// Do not remove the log.fatal() without verifying transaction handling and correcting if necessary.
-				log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
-
+				return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 				// This seems to represent a withdrawl from staking
 				// TODO should match a deposit, but there is no check for that yet
 			} else {
 				// Since at least late 2024 this transaction type may have changed and so may no longer be handled correctly.
 				// Do not remove the log.fatal() without verifying transaction handling and correcting if necessary.
-				log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
-
+				return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 				fmt.Printf("Invalid subtype (%s) for transfer on row %d\n", entry.subtype, entry.row)
 			}
 		case "earn":
@@ -404,7 +421,7 @@ func convertTransactions(transactions [][]string) [][]string {
 				if valid {
 					tokenValueFloat32, err := LookupHistoricalTokenValue(stakedCurrency, entry.time)
 					if err != nil {
-						log.Fatal(err)
+						return nil, err
 					}
 					tokenValue := fmt.Sprintf("%f", tokenValueFloat32)
 					data := []string{"", "Kraken", entry.time, ukTime, entry.amount, tokenValue, "", "", "", "", "", "", "", "STAKING"}
@@ -416,7 +433,7 @@ func convertTransactions(transactions [][]string) [][]string {
 			} else if entry.subtype == "deallocation" {
 				// Deallocation doesn't seem to record anything meaningful, so ignore it
 			} else {
-				log.Fatalf("row %d: unhandled earn subtype %s\n", entry.row, entry.subtype)
+				return nil, fmt.Errorf("row %d: unhandled earn subtype %s\n", entry.row, entry.subtype)
 			}
 			// "LU4CV4-NPA3Y-BSYGR6","ELJ5SEV-RRMHX-BY3FP6","2024-02-15 12:32:39","earn","migration","currency","FLOW.S","spot / main",-19362.3315756678,0,0.0000000000
 			// "LZNGUJ-GH5K5-M2UR5R","ELJ5SEV-RRMHX-BY3FP6","2024-02-15 12:32:39","earn","migration","currency","FLOW","earn / flexible",19362.3315756678,0,19362.3315756678
@@ -476,8 +493,7 @@ func convertTransactions(transactions [][]string) [][]string {
 		case "withdrawal":
 			// Since at least late 2024 this transaction type may have changed and so may no longer be handled correctly.
 			// Do not remove the log.fatal() without verifying transaction handling and correcting if necessary.
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
-
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 			// TBD: ensure that this code checks everything that is documented
 			// TODO Comes in two types:
 			// TODO (a) first has no txid, second has txid; asset, amount and fee must match; use time from second
@@ -505,29 +521,29 @@ func convertTransactions(transactions [][]string) [][]string {
 			}
 		case "trade":
 			// TBD
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		case "margin trade":
 			// TBD
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		case "rollover":
 			// TBD
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		case "adjustment":
 			// TBD
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		case "settled":
 			// TBD
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		case "reward":
 			// TBD
 			// This is documented as:
 			//    "reward" = credit of staking rewards
 			// and an undocumented format of "staking" does appear, so this is probably
 			// a documentation error and is intended to be "staking".
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		case "sale":
 			// TBD
-			log.Fatalf("row %d: unhandled transaction type %s", entry.row, entry.format)
+			return nil, fmt.Errorf("row %d: unhandled transaction type %s", entry.row, entry.format)
 		default:
 			fmt.Printf("UNRECOGNISED <%s>\n", entry.format)
 			// entry := []string{"***UNRECOGNISED***", "crypto.com App", exchangeTime, ukTime, amount, "", "", "", nativeAmount, "", "", "", "", "***INVALID***"}
@@ -594,32 +610,32 @@ func convertTransactions(transactions [][]string) [][]string {
 		finalOutput = append(finalOutput, []string{"", ""})
 	}
 
-	return finalOutput
+	return finalOutput, nil
 }
 
 // Writes out the accumulated data to the output file in CSV format
-func writeConvertedTransactions(filename string, data [][]string) {
 
+func writeConvertedTransactions(filename string, data [][]string) error {
 	f, err := os.Create(filename)
 	if err != nil {
-		log.Fatalf("Cannot open '%s': %s\n", filename, err.Error())
+		return fmt.Errorf("cannot create output file %q: %w", filename, err)
 	}
 
-	defer func() {
-		e := f.Close()
-		if e != nil {
-			log.Fatalf("Cannot close '%s': %s\n", filename, e.Error())
-		}
-	}()
-
 	w := csv.NewWriter(f)
-	err = w.WriteAll(data)
+	w.WriteAll(data)
+
+	if err := w.Error(); err != nil {
+		f.Close()
+		return fmt.Errorf("cannot write output file %q: %w", filename, err)
+	}
+
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("cannot close output file %q: %w", filename, err)
+	}
+
+	return nil
 }
 
-// Checks that two slices are identical.
-// Checks that:
-//   - the number of elements is identical
-//   - the corresponding elements match exactly
 func testSlicesEqual(a, b []string) bool {
 	if len(a) != len(b) {
 		fmt.Printf("slice diff len: len-a %d len-b: %d\n", len(a), len(b))
@@ -636,22 +652,23 @@ func testSlicesEqual(a, b []string) bool {
 
 // Converts from Kraken Exchange time to UK local time.
 // The Kraken ledger is documented to record the time in UTC.
-func convertKrakenTimeToUKTime(utcTime string) string {
-	layout := "2006-01-02 15:04:05"
+
+func convertKrakenTimeToUKTime(utcTime string) (string, error) {
+	const layout = "2006-01-02 15:04:05"
+
 	t, err := time.Parse(layout, utcTime)
 	if err != nil {
-		fmt.Printf("Error parsing time layout for time %s: %s\n", utcTime, err)
+		return "", fmt.Errorf("cannot parse Kraken time %q: %w", utcTime, err)
 	}
+
 	location, err := time.LoadLocation("Europe/London")
 	if err != nil {
-		fmt.Printf("Error loading time location %s\n", err)
+		return "", fmt.Errorf("cannot load UK time zone: %w", err)
 	}
-	return t.In(location).Format("2006-01-02 15:04:05")
+
+	return t.In(location).Format(layout), nil
 }
 
-// Check the supplied row values match expected values.
-// In the event of a problem, write to stdout and return false (i.e. not OK)
-// Must be present: "refid", "time", "type", "aclass", "asset", "amount", "fee"
 func areRowValuesAcceptable(entry ledger) bool {
 	valid := true
 
@@ -686,59 +703,65 @@ func areRowValuesAcceptable(entry ledger) bool {
 //   "123"    produces 12300
 //   ".1"     produces    10
 
-func makePenniesFromGBP(currency string) int {
+func makePenniesFromGBP(currency string) (int, error) {
 	result := strings.Split(currency, ".")
+	if len(result) > 2 {
+		return 0, fmt.Errorf("more than one decimal separator in %q", currency)
+	}
+
 	poundsString := result[0]
 	if poundsString == "" {
 		poundsString = "0"
 	}
+
 	penniesString := "00"
 	if len(result) == 2 {
 		penniesString = result[1]
-	} else if len(result) > 2 {
-		fmt.Printf("number of decimal separators exceeds 1 in %s\n", currency)
 	}
 
 	pounds, err := strconv.Atoi(poundsString)
 	if err != nil {
-		fmt.Println(err)
-		os.Exit(2)
+		return 0, fmt.Errorf("invalid pounds value %q: %w", poundsString, err)
 	}
+
 	if len(penniesString) == 0 {
 		penniesString = "00"
 	} else if len(penniesString) == 1 {
 		penniesString += "0"
 	} else if len(penniesString) > 2 {
-		penniesString = penniesString[0:2]
+		// Preserve the existing behaviour: truncate extra decimal digits.
+		penniesString = penniesString[:2]
 	}
+
 	pennies, err := strconv.Atoi(penniesString)
 	if err != nil {
-		fmt.Println(err)
-		// os.Exit(3)
+		return 0, fmt.Errorf("invalid pennies value %q: %w", penniesString, err)
 	}
-	return (pounds * 100) + pennies
+
+	return (pounds * 100) + pennies, nil
 }
 
-// Helper function that calculates the total spend represented by a "spend" ledger entry
-// Note that the spend.amount will usually be negative and the spend.fee will be positive.
-// The result should be the addition of the absolute values, returned as a string.
-// The entries often contain pennies values to more than two digits. These are simply truncated,
-// although some care is taken to avoid floating point rounding errors.
-func calculateSpendAsString(spend ledger) string {
+func calculateSpendAsString(spend ledger) (string, error) {
 	spendAmount := strings.TrimLeft(spend.amount, "-")
 	spendFee := strings.TrimLeft(spend.fee, "-")
-	amountPennies := makePenniesFromGBP(spendAmount)
-	feePennies := makePenniesFromGBP(spendFee)
+
+	amountPennies, err := makePenniesFromGBP(spendAmount)
+	if err != nil {
+		return "", fmt.Errorf("invalid spend amount %q: %w", spend.amount, err)
+	}
+
+	feePennies, err := makePenniesFromGBP(spendFee)
+	if err != nil {
+		return "", fmt.Errorf("invalid spend fee %q: %w", spend.fee, err)
+	}
+
 	totalPennies := amountPennies + feePennies
 	finalPounds := totalPennies / 100
 	finalPennies := totalPennies - (finalPounds * 100)
-	return fmt.Sprintf("%s.%02.02s", strconv.Itoa(finalPounds), strconv.Itoa(finalPennies))
+
+	return fmt.Sprintf("%d.%02d", finalPounds, finalPennies), nil
 }
 
-// Helper function that indicates whether the entry currency is an expected fiat one.
-// Note that the expected currencies are those that are known to have been used so
-// if an entry unexpectedly appears for a fiat currency that has not been used before (e.g. JPY)
-// it will be treated as a new token.
 func isFiatCurrency(currency string) bool {
 	acceptedFiatCurrencies := map[string]bool{
 		"ZGBP":     true,
@@ -752,70 +775,68 @@ func isFiatCurrency(currency string) bool {
 // This will be a map of '"coin-name" @ "YYYY-MM-DD"' => coin price in USD as a fp number
 var coinHistoricalPrices map[string]float32
 
-func loadPriceData(priceDataDir string) {
-
+func loadPriceData(priceDataDir string) error {
 	coins := []string{
-		"ada",
-		"avax",
-		"axs",
-		"bsgg",
-		"btc",
-		"dot",
-		"doge",
-		"enj",
-		"erg",
-		"eth",
-		"flow",
-		"mana",
-		"sand",
-		"sol",
-		"wmemo",
+		"ada", "avax", "axs", "bsgg", "btc", "dot", "doge", "enj",
+		"erg", "eth", "flow", "mana", "sand", "sol", "wmemo",
 	}
 
 	coinHistoricalPrices = make(map[string]float32)
 	for _, c := range coins {
 		priceFile := fmt.Sprintf("%scoin-price-data-%s-usd.csv", priceDataDir, c)
-		// DEBUG fmt.Println(index, priceFile)
-		loadPriceDataForCoin(c, priceFile)
+		if err := loadPriceDataForCoin(c, priceFile); err != nil {
+			return err
+		}
 	}
 
+	return nil
 }
 
-func loadPriceDataForCoin(c string, priceFile string) {
+func loadPriceDataForCoin(c string, priceFile string) error {
 	f, err := os.Open(priceFile)
 	if err != nil {
-		log.Fatalf("Unable to read input price file %s: %v", priceFile, err)
+		return fmt.Errorf("unable to read input price file %s: %w", priceFile, err)
 	}
 	defer f.Close()
 
 	csvReader := csv.NewReader(f)
 	data, err := csvReader.ReadAll()
 	if err != nil {
-		log.Fatalf("Unable to parse file as CSV for %s: %v", priceFile, err)
-	}
-	for line_num, entry := range data {
-		if line_num == 0 {
-			continue
-		}
-		date, err := time.Parse("2006-01-02 15:04:05 UTC", entry[0])
-		if err != nil {
-			log.Fatalf("Invalid date (%s) on line %d of file %s: %v\n", entry[0], line_num, priceFile, err)
-		}
-		cacheDate := date.Format("2006-01-02")
-		price64, err := strconv.ParseFloat(entry[1], 32)
-		if err != nil {
-			// do something sensible
-		}
-		price := float32(price64)
-		cacheIndex := c + "@" + cacheDate
-		_, ok := coinHistoricalPrices[cacheIndex]
-		// If the key exists already, something is wrong
-		if ok {
-			log.Fatalf("duplicate cache value (index=%s) at line %d in file %s", cacheIndex, line_num, priceFile)
-		}
-		coinHistoricalPrices[cacheIndex] = price
+		return fmt.Errorf("unable to parse file as CSV for %s: %w", priceFile, err)
 	}
 
+	for lineNum, entry := range data {
+		if lineNum == 0 {
+			continue
+		}
+		if len(entry) < 2 {
+			return fmt.Errorf("invalid price data on line %d of file %s: expected at least 2 columns",
+				lineNum+1, priceFile)
+		}
+
+		date, err := time.Parse("2006-01-02 15:04:05 UTC", entry[0])
+		if err != nil {
+			return fmt.Errorf("invalid date (%s) on line %d of file %s: %w",
+				entry[0], lineNum+1, priceFile, err)
+		}
+
+		price64, err := strconv.ParseFloat(entry[1], 32)
+		if err != nil {
+			return fmt.Errorf("invalid price (%s) on line %d of file %s: %w",
+				entry[1], lineNum+1, priceFile, err)
+		}
+
+		cacheDate := date.Format("2006-01-02")
+		cacheIndex := c + "@" + cacheDate
+		if _, ok := coinHistoricalPrices[cacheIndex]; ok {
+			return fmt.Errorf("duplicate cache value (index=%s) at line %d in file %s",
+				cacheIndex, lineNum+1, priceFile)
+		}
+
+		coinHistoricalPrices[cacheIndex] = float32(price64)
+	}
+
+	return nil
 }
 
 func LookupHistoricalTokenValue(requestedToken string, dateTime string) (float32, error) {
@@ -826,7 +847,8 @@ func LookupHistoricalTokenValue(requestedToken string, dateTime string) (float32
 	// Verify the date is valid and turn into the format coingecko wants (DD-MM-YY HH:MM:SS)
 	date, err := time.Parse("2006-01-02 15:04:05", dateTime)
 	if err != nil {
-		log.Fatalf("Invalid date (%s) when looking up token %s: %s\n", dateTime, requestedToken, err)
+		return -1.0, fmt.Errorf("invalid date %q when looking up token %s: %w",
+			dateTime, requestedToken, err)
 	}
 	cgDate := date.Format("2006-01-02")
 
