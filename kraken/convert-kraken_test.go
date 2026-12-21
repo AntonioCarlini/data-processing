@@ -813,3 +813,44 @@ func TestConvertTransactionsDeposits(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertTransactionsUnsupportedTypes(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	tests := []struct {
+		name    string
+		format  string
+		subtype string
+	}{
+		{name: "withdrawal", format: "withdrawal"},
+		{name: "trade", format: "trade"},
+		{name: "margin trade", format: "margin trade"},
+		{name: "rollover", format: "rollover"},
+		{name: "adjustment", format: "adjustment"},
+		{name: "settled", format: "settled"},
+		{name: "reward", format: "reward"},
+		{name: "sale", format: "sale"},
+		{name: "unknown transfer subtype", format: "transfer", subtype: "unknown"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			input := [][]string{
+				header,
+				{
+					"tx1", "ref1", "2021-10-21 12:00:00",
+					test.format, test.subtype, "currency", "crypto",
+					"XXBT", "spot", "0.5", "0", "0.5",
+				},
+			}
+
+			_, err := convertTransactions(input)
+			if err == nil {
+				t.Fatal("convertTransactions() returned no error; want unsupported transaction error")
+			}
+		})
+	}
+}
