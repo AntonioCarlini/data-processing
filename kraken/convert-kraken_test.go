@@ -690,3 +690,60 @@ func TestConvertTransactionsInputValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestConvertTransactionsInvalidTimestamp(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	input := [][]string{
+		header,
+		{
+			"tx1", "ref1", "not-a-date", "deposit", "", "currency",
+			"crypto", "BTC", "spot", "1", "0", "1",
+		},
+	}
+
+	_, err := convertTransactions(input)
+	if err == nil {
+		t.Fatal("convertTransactions() returned no error for invalid timestamp")
+	}
+
+	want := `row 2: cannot parse Kraken time "not-a-date"`
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err.Error(), want)
+	}
+}
+
+func TestConvertTransactionsInvalidRowValues(t *testing.T) {
+	header := []string{
+		"txid", "refid", "time", "type", "subtype", "aclass",
+		"subclass", "asset", "wallet", "amount", "fee", "balance",
+	}
+
+	input := [][]string{
+		header,
+		{
+			"tx1", "ref1", "2021-10-21 12:00:00", "staking", "",
+			"invalid", "crypto", "BTC.S", "spot", "1", "0", "1",
+		},
+	}
+
+	output, err := convertTransactions(input)
+	if err != nil {
+		t.Fatalf("convertTransactions() returned unexpected error: %v", err)
+	}
+
+	foundBadData := false
+	for _, row := range output {
+		if len(row) > 0 && row[0] == "**BAD DATA**" {
+			foundBadData = true
+			break
+		}
+	}
+
+	if !foundBadData {
+		t.Error("expected output to contain a **BAD DATA** row")
+	}
+}
