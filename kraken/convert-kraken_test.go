@@ -320,3 +320,89 @@ func TestMakePenniesFromGBP(t *testing.T) {
 		})
 	}
 }
+
+func TestCalculateSpendAsString(t *testing.T) {
+	tests := []struct {
+		name    string
+		amount  string
+		fee     string
+		want    string
+		wantErr bool
+	}{
+		{
+			name:   "amount only",
+			amount: "12.34",
+			fee:    "0",
+			want:   "12.34",
+		},
+		{
+			name:   "amount and fee",
+			amount: "12.34",
+			fee:    "0.25",
+			want:   "12.59",
+		},
+		{
+			name:   "whole pounds",
+			amount: "12",
+			fee:    "1",
+			want:   "13.00",
+		},
+		{
+			name:   "negative Kraken amount and fee",
+			amount: "-12.34",
+			fee:    "-0.25",
+			want:   "12.59",
+		},
+		{
+			name:   "negative amount and positive fee",
+			amount: "-12.34",
+			fee:    "0.25",
+			want:   "12.59",
+		},
+		{
+			name:   "zero amount and fee",
+			amount: "0",
+			fee:    "0",
+			want:   "0.00",
+		},
+		{
+			name:    "invalid amount",
+			amount:  "abc",
+			fee:     "0.25",
+			wantErr: true,
+		},
+		{
+			name:    "invalid fee",
+			amount:  "12.34",
+			fee:     "abc",
+			wantErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			spend := ledger{
+				amount: test.amount,
+				fee:    test.fee,
+			}
+
+			got, err := calculateSpendAsString(spend)
+
+			if test.wantErr {
+				if err == nil {
+					t.Fatalf("calculateSpendAsString(): expected an error")
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("calculateSpendAsString(): unexpected error: %v", err)
+			}
+
+			if got != test.want {
+				t.Errorf("calculateSpendAsString() = %q, want %q",
+					got, test.want)
+			}
+		})
+	}
+}
