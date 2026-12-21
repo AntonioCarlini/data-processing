@@ -704,6 +704,11 @@ func areRowValuesAcceptable(entry ledger) bool {
 //   ".1"     produces    10
 
 func makePenniesFromGBP(currency string) (int, error) {
+	negative := strings.HasPrefix(currency, "-")
+	if negative {
+		currency = currency[1:]
+	}
+
 	result := strings.Split(currency, ".")
 	if len(result) > 2 {
 		return 0, fmt.Errorf("more than one decimal separator in %q", currency)
@@ -729,7 +734,6 @@ func makePenniesFromGBP(currency string) (int, error) {
 	} else if len(penniesString) == 1 {
 		penniesString += "0"
 	} else if len(penniesString) > 2 {
-		// Preserve the existing behaviour: truncate extra decimal digits.
 		penniesString = penniesString[:2]
 	}
 
@@ -738,7 +742,12 @@ func makePenniesFromGBP(currency string) (int, error) {
 		return 0, fmt.Errorf("invalid pennies value %q: %w", penniesString, err)
 	}
 
-	return (pounds * 100) + pennies, nil
+	total := (pounds * 100) + pennies
+	if negative {
+		total = -total
+	}
+
+	return total, nil
 }
 
 func calculateSpendAsString(spend ledger) (string, error) {
