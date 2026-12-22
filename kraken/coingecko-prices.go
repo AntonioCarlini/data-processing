@@ -18,6 +18,24 @@ var daysOfPriceHistory = 540
 var perCoinHistoricalPrices map[string]map[string]float32
 var cg = coingecko.NewClient(nil)
 
+var fetchCoinGeckoMarketChart = func(coin string, days int) ([]types.ChartItem, error) {
+	data, err := cg.CoinsIDMarketChart(coin, "usd", strconv.Itoa(days))
+	if err != nil {
+		return nil, err
+	}
+
+	return *data.Prices, nil
+}
+
+var lookupCoinGeckoHistoricalPrice = func(coin string, date string) (float32, error) {
+	details, err := cg.CoinsIDHistory(coin, date, true)
+	if err != nil {
+		return -1, err
+	}
+
+	return float32(details.MarketData.CurrentPrice["usd"]), nil
+}
+
 // This function is called to get a specific value
 // Cache results per token, held in a map using the coin symbol ("BTC") not the CG name ("bitcoin")
 // if the cache is empty then lookup using FetchCoinPrices
@@ -115,11 +133,11 @@ func LookupCoinValueAtGivenTime(coinSymbol string, dateTime string) (float32, er
 	}
 	cgDate := parsedDate.Format("02-01-2006 15:04:05")
 	RateLimitCoinGeckoApiCalls(false)
-	details, err := cg.CoinsIDHistory(cgCoinName, cgDate, true)
+	price, err := lookupCoinGeckoHistoricalPrice(cgCoinName, cgDate)
 	if err != nil {
 		return -1.0, fmt.Errorf("Coin Value Individual Lookup Error: no CG response for %q (%q): %q", dateTime, cgCoinName, err)
 	}
-	return float32(details.MarketData.CurrentPrice["usd"]), nil
+	return price, nil
 }
 
 // Queries CoinGecko for a specific coin's price history over the number of days requested.
@@ -127,14 +145,13 @@ func LookupCoinValueAtGivenTime(coinSymbol string, dateTime string) (float32, er
 // Because of the way CoinGecko returns data, there may be occasional gaps of one day in the data.
 func FetchCoinPrices(coin string, days int, verbose bool) (map[string]float32, error) {
 	RateLimitCoinGeckoApiCalls(false)
-	data, err := cg.CoinsIDMarketChart(coin, "usd", strconv.Itoa(days))
+	prices, err := fetchCoinGeckoMarketChart(coin, days)
 	if err != nil {
 		return nil, fmt.Errorf("CoinGecko market chart request for %s: %w", coin, err)
 	}
-
 	if verbose {
 		fmt.Printf("Prices\n")
-		for _, v := range *data.Prices {
+		for _, v := range prices {
 			fmt.Printf("%s:    %.04f\n", time.Unix(int64(v[0])/1000, int64(v[0])%1000).UTC().Format("2006-01-02 15:04:05"), v[1])
 			fmt.Printf("%T %T %T\n", v, v[0], v[1])
 			break
@@ -147,7 +164,7 @@ func FetchCoinPrices(coin string, days int, verbose bool) (map[string]float32, e
 	// The amount of data found for any given day depends on the number of days of data requested.
 	// For any date with only one entry, use that entry.
 	// For any date with more than one entry, average the entries and use the average value.
-	return ConvertTimePriceHistoryToDailyPriceHistory(*data.Prices, verbose)
+	return ConvertTimePriceHistoryToDailyPriceHistory(prices, verbose)
 }
 
 // Coingecko produces price history as an array of pairs values.

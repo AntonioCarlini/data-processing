@@ -1,11 +1,11 @@
 package main
 
 import (
-        "fmt"
-        "reflect"
-        "strings"
-        "testing"
-        "time"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
 
 	"github.com/superoo7/go-gecko/v3/types"
 )
@@ -395,5 +395,107 @@ func TestConvertTimePriceHistoryEmpty(t *testing.T) {
 	)
 	if err == nil {
 		t.Fatal("expected error for empty price history")
+	}
+}
+
+func TestFetchCoinPrices(t *testing.T) {
+	originalFetch := fetchCoinGeckoMarketChart
+	originalCallTimes := cgApiCallTimes
+	t.Cleanup(func() {
+		fetchCoinGeckoMarketChart = originalFetch
+		cgApiCallTimes = originalCallTimes
+	})
+
+	t.Run("successful response", func(t *testing.T) {
+		cgApiCallTimes = nil
+
+		called := false
+		fetchCoinGeckoMarketChart = func(coin string, days int) ([]types.ChartItem, error) {
+			called = true
+
+			if coin != "bitcoin" {
+				t.Errorf("coin = %q, want %q", coin, "bitcoin")
+			}
+			if days != 30 {
+				t.Errorf("days = %d, want 30", days)
+			}
+
+			return []types.ChartItem{
+				{float32(time.Date(2021, 10, 21, 9, 0, 0, 0, time.UTC).UnixMilli()), 100},
+				{float32(time.Date(2021, 10, 21, 18, 0, 0, 0, time.UTC).UnixMilli()), 120},
+				{float32(time.Date(2021, 10, 22, 12, 0, 0, 0, time.UTC).UnixMilli()), 140},
+			}, nil
+		}
+
+		got, err := FetchCoinPrices("bitcoin", 30, false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !called {
+			t.Fatal("market chart function was not called")
+		}
+
+		want := map[string]float32{
+			"2021-10-21": 110,
+			"2021-10-22": 140,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("prices = %#v, want %#v", got, want)
+		}
+	})
+
+	t.Run("API error", func(t *testing.T) {
+		cgApiCallTimes = nil
+
+		fetchCoinGeckoMarketChart = func(string, int) ([]types.ChartItem, error) {
+			return nil, fmt.Errorf("test API failure")
+		}
+
+		got, err := FetchCoinPrices("bitcoin", 30, false)
+		if err == nil {
+			t.Fatal("expected an error")
+		}
+		if got != nil {
+			t.Errorf("prices = %#v, want nil", got)
+		}
+		if !strings.Contains(err.Error(), "test API failure") {
+			t.Errorf("error = %q, want it to contain the API error", err)
+		}
+	})
+}
+
+func TestLookupCoinValueAtGivenTimeSuccess(t *testing.T) {
+	originalLookup := lookupCoinGeckoHistoricalPrice
+	originalCallTimes := cgApiCallTimes
+	t.Cleanup(func() {
+		lookupCoinGeckoHistoricalPrice = originalLookup
+		cgApiCallTimes = originalCallTimes
+	})
+
+	cgApiCallTimes = nil
+
+	called := false
+	lookupCoinGeckoHistoricalPrice = func(coin string, date string) (float32, error) {
+		called = true
+
+		if coin != "bitcoin" {
+			t.Errorf("coin = %q, want %q", coin, "bitcoin")
+		}
+		if date != "21-10-2021 12:34:56" {
+			t.Errorf("date = %q, want %q", date, "21-10-2021 12:34:56")
+		}
+
+		return 61234.5, nil
+	}
+
+	got, err := LookupCoinValueAtGivenTime("BTC", "2021-10-21 12:34:56")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !called {
+		t.Fatal("historical price function was not called")
+	}
+	if got != 61234.5 {
+		t.Errorf("price = %f, want 61234.5", got)
 	}
 }
