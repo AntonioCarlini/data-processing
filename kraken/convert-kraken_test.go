@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/csv"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -933,5 +936,433 @@ func TestConvertTransactionsUnmatchedSpend(t *testing.T) {
 	_, err := convertTransactions(input)
 	if err != nil {
 		t.Fatalf("convertTransactions() returned unexpected error: %v", err)
+	}
+}
+
+func writeTestCSV(t *testing.T, filename string, rows [][]string) {
+	t.Helper()
+
+	f, err := os.Create(filename)
+	if err != nil {
+		t.Fatalf("os.Create(%q): %v", filename, err)
+	}
+
+	w := csv.NewWriter(f)
+	w.WriteAll(rows)
+	if err := w.Error(); err != nil {
+		f.Close()
+		t.Fatalf("writing %q: %v", filename, err)
+	}
+
+	if err := f.Close(); err != nil {
+		t.Fatalf("closing %q: %v", filename, err)
+	}
+}
+
+func TestReadTransactions(t *testing.T) {
+	dir := t.TempDir()
+
+	validFile := filepath.Join(dir, "valid.csv")
+	writeTestCSV(t, validFile, [][]string{
+		{"txid", "refid"},
+		{"tx1", "ref1"},
+	})
+
+	got, err := readTransactions(validFile)
+	if err != nil {
+		t.Fatalf("readTransactions() returned unexpected error: %v", err)
+	}
+
+	want := [][]string{
+		{"txid", "refid"},
+		{"tx1", "ref1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("readTransactions() = %#v, want %#v", got, want)
+	}
+
+	t.Run("missing file", func(t *testing.T) {
+		_, err := readTransactions(filepath.Join(dir, "missing.csv"))
+		if err == nil {
+			t.Fatal("readTransactions() returned no error for missing file")
+		}
+	})
+
+	t.Run("malformed CSV", func(t *testing.T) {
+		filename := filepath.Join(dir, "malformed.csv")
+		if err := os.WriteFile(filename, []byte("\"unterminated"), 0600); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err := readTransactions(filename)
+		if err == nil {
+			t.Fatal("readTransactions() returned no error for malformed CSV")
+		}
+	})
+}
+
+func TestWriteConvertedTransactions(t *testing.T) {
+	dir := t.TempDir()
+	filename := filepath.Join(dir, "output.csv")
+
+	input := [][]string{
+		{"BTC", "Data for a fixed currency"},
+		{"", "Kraken", "2021-10-21", "0.5", "TRANSFER-IN"},
+	}
+
+	if err := writeConvertedTransactions(filename, input); err != nil {
+		t.Fatalf("writeConvertedTransactions() returned unexpected error: %v", err)
+	}
+
+	f, err := os.Open(filename)
+	if err != nil {
+		t.Fatalf("could not open written CSV: %v", err)
+	}
+	defer f.Close()
+
+	reader := csv.NewReader(f)
+	reader.FieldsPerRecord = -1
+
+	got, err := reader.ReadAll()
+	if err != nil {
+		t.Fatalf("could not read written CSV: %v", err)
+	}
+
+	if !reflect.DeepEqual(got, input) {
+		t.Errorf("written CSV = %#v, want %#v", got, input)
+	}
+
+	t.Run("cannot create output file", func(t *testing.T) {
+		badFilename := filepath.Join(dir, "missing", "output.csv")
+		if err := writeConvertedTransactions(badFilename, input); err == nil {
+			t.Fatal("writeConvertedTransactions() returned no error")
+		}
+	})
+}
+
+func TestLoadPriceDataForCoin(t *testing.T) {
+	tests := []struct {
+		name    string
+		rows    [][]string
+		wantErr string
+	}{
+		{
+			name: "valid data",
+			rows: [][]string{
+				{"date", "price"},
+				{"2021-10-21 00:00:00 UTC", "123.45"},
+			},
+		},
+		{
+			name: "too few columns",
+			rows: [][]string{
+				{"date"},
+				{"2021-10-21 00:00:00 UTC"},
+			},
+			wantErr: "expected at least 2 columns",
+		},
+		{
+			name: "invalid date",
+			rows: [][]string{
+				{"date", "price"},
+				{"not-a-date", "123.45"},
+			},
+			wantErr: "invalid date",
+		},
+		{
+			name: "invalid price",
+			rows: [][]string{
+				{"date", "price"},
+				{"2021-10-21 00:00:00 UTC", "not-a-price"},
+			},
+			wantErr: "invalid price",
+		},
+		{
+			name: "duplicate date",
+			rows: [][]string{
+				{"date", "price"},
+				{"2021-10-21 00:00:00 UTC", "123.45"},
+				{"2021-10-21 12:00:00 UTC", "124.45"},
+			},
+			wantErr: "duplicate cache value",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			original := coinHistoricalPrices
+			coinHistoricalPrices = make(map[string]float32)
+			t.Cleanup(func() {
+				coinHistoricalPrices = original
+			})
+
+			filename := filepath.Join(t.TempDir(), "prices.csv")
+			writeTestCSV(t, filename, test.rows)
+
+			err := loadPriceDataForCoin("btc", filename)
+
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("error = %v, want it to contain %q", err, test.wantErr)
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("loadPriceDataForCoin() returned unexpected error: %v", err)
+			}
+
+			if got := coinHistoricalPrices["btc@2021-10-21"]; got != 123.45 {
+				t.Errorf("loaded price = %f, want 123.45", got)
+			}
+		})
+	}
+
+	t.Run("missing file", func(t *testing.T) {
+		original := coinHistoricalPrices
+		coinHistoricalPrices = make(map[string]float32)
+		t.Cleanup(func() {
+			coinHistoricalPrices = original
+		})
+
+		err := loadPriceDataForCoin("btc", filepath.Join(t.TempDir(), "missing.csv"))
+		if err == nil {
+			t.Fatal("loadPriceDataForCoin() returned no error for missing file")
+		}
+	})
+}
+
+func TestLoadPriceData(t *testing.T) {
+	dir := t.TempDir()
+
+	coins := []string{
+		"ada", "avax", "axs", "bsgg", "btc", "dot", "doge", "enj",
+		"erg", "eth", "flow", "mana", "sand", "sol", "wmemo",
+	}
+
+	for _, coin := range coins {
+		filename := filepath.Join(dir, "coin-price-data-"+coin+"-usd.csv")
+		writeTestCSV(t, filename, [][]string{
+			{"date", "price"},
+			{"2021-10-21 00:00:00 UTC", "123.45"},
+		})
+	}
+
+	original := coinHistoricalPrices
+	t.Cleanup(func() {
+		coinHistoricalPrices = original
+	})
+
+	if err := loadPriceData(dir + string(os.PathSeparator)); err != nil {
+		t.Fatalf("loadPriceData() returned unexpected error: %v", err)
+	}
+
+	if got := coinHistoricalPrices["btc@2021-10-21"]; got != 123.45 {
+		t.Errorf("BTC price = %f, want 123.45", got)
+	}
+
+	if got := coinHistoricalPrices["eth@2021-10-21"]; got != 123.45 {
+		t.Errorf("ETH price = %f, want 123.45", got)
+	}
+}
+
+func TestLookupHistoricalTokenValue(t *testing.T) {
+	original := coinHistoricalPrices
+	coinHistoricalPrices = map[string]float32{
+		"btc@2021-10-21": 123.45,
+	}
+	t.Cleanup(func() {
+		coinHistoricalPrices = original
+	})
+
+	tests := []struct {
+		name    string
+		token   string
+		date    string
+		want    float32
+		wantErr bool
+	}{
+		{
+			name:  "cached price",
+			token: "btc",
+			date:  "2021-10-21 12:00:00",
+			want:  123.45,
+		},
+		{
+			name:  "case insensitive USD",
+			token: "USD",
+			date:  "invalid date",
+			want:  -1,
+		},
+		{
+			name:  "missing price",
+			token: "eth",
+			date:  "2021-10-21 12:00:00",
+			want:  -1,
+		},
+		{
+			name:    "invalid date",
+			token:   "btc",
+			date:    "not-a-date",
+			want:    -1,
+			wantErr: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := LookupHistoricalTokenValue(test.token, test.date)
+
+			if (err != nil) != test.wantErr {
+				t.Fatalf("error = %v, wantErr %t", err, test.wantErr)
+			}
+
+			if got != test.want {
+				t.Errorf("price = %f, want %f", got, test.want)
+			}
+		})
+	}
+}
+
+func TestLookupHistoricalTokenValueInBulk(t *testing.T) {
+	originalPrices := perCoinHistoricalPrices
+	originalFill := fillInWithLookups
+	t.Cleanup(func() {
+		perCoinHistoricalPrices = originalPrices
+		fillInWithLookups = originalFill
+	})
+
+	fillInWithLookups = false
+	perCoinHistoricalPrices = map[string]map[string]float32{
+		"BTC": {
+			"2021-10-20": 100,
+			"2021-10-22": 120,
+			"2021-10-23": 130,
+		},
+	}
+
+	t.Run("cached price", func(t *testing.T) {
+		got, err := LookupHistoricalTokenValueInBulk("BTC", "2021-10-23 12:00:00", false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != 130 {
+			t.Errorf("price = %f, want 130", got)
+		}
+	})
+
+	t.Run("interpolate missing day", func(t *testing.T) {
+		got, err := LookupHistoricalTokenValueInBulk("BTC", "2021-10-21 12:00:00", false)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got != 110 {
+			t.Errorf("price = %f, want 110", got)
+		}
+
+		if cached := perCoinHistoricalPrices["BTC"]["2021-10-21"]; cached != 110 {
+			t.Errorf("interpolated price was not cached: %f", cached)
+		}
+	})
+
+	t.Run("missing previous day", func(t *testing.T) {
+		perCoinHistoricalPrices["BTC"] = map[string]float32{
+			"2021-10-22": 120,
+		}
+
+		_, err := LookupHistoricalTokenValueInBulk("BTC", "2021-10-21 12:00:00", false)
+		if err == nil {
+			t.Fatal("expected error when previous day's price is missing")
+		}
+	})
+
+	t.Run("missing next day", func(t *testing.T) {
+		perCoinHistoricalPrices["BTC"] = map[string]float32{
+			"2021-10-20": 100,
+		}
+
+		_, err := LookupHistoricalTokenValueInBulk("BTC", "2021-10-21 12:00:00", false)
+		if err == nil {
+			t.Fatal("expected error when next day's price is missing")
+		}
+	})
+
+	t.Run("unknown symbol", func(t *testing.T) {
+		_, err := LookupHistoricalTokenValueInBulk("NOT-A-COIN", "2021-10-21 12:00:00", false)
+		if err == nil || !strings.Contains(err.Error(), "Unrecognised symbol") {
+			t.Errorf("error = %v, want unrecognised symbol error", err)
+		}
+	})
+
+	t.Run("invalid date", func(t *testing.T) {
+		perCoinHistoricalPrices["BTC"] = map[string]float32{
+			"2021-10-20": 100,
+			"2021-10-22": 120,
+		}
+
+		_, err := LookupHistoricalTokenValueInBulk("BTC", "not-a-date", false)
+		if err == nil {
+			t.Fatal("expected error for invalid date")
+		}
+	})
+}
+
+func TestLookupCoinValueAtGivenTimeValidation(t *testing.T) {
+	t.Run("unknown symbol", func(t *testing.T) {
+		_, err := LookupCoinValueAtGivenTime("NOT-A-COIN", "2021-10-21 12:00:00")
+		if err == nil || !strings.Contains(err.Error(), "Unrecognised symbol") {
+			t.Errorf("error = %v, want unrecognised symbol error", err)
+		}
+	})
+
+	t.Run("invalid date", func(t *testing.T) {
+		_, err := LookupCoinValueAtGivenTime("BTC", "not-a-date")
+		if err == nil || !strings.Contains(err.Error(), "unparseable date") {
+			t.Errorf("error = %v, want unparseable date error", err)
+		}
+	})
+}
+
+func TestSetDaysOfPriceHistoryToRequest(t *testing.T) {
+	original := daysOfPriceHistory
+	t.Cleanup(func() {
+		daysOfPriceHistory = original
+	})
+
+	SetDaysOfPriceHistoryToRequest(123)
+	if daysOfPriceHistory != 123 {
+		t.Errorf("daysOfPriceHistory = %d, want 123", daysOfPriceHistory)
+	}
+}
+
+func TestRateLimitCoinGeckoApiCallsTrimsOldEntries(t *testing.T) {
+	original := cgApiCallTimes
+	t.Cleanup(func() {
+		cgApiCallTimes = original
+	})
+
+	now := time.Now().Unix()
+	cgApiCallTimes = []int64{
+		now - 120,
+		now - 61,
+	}
+
+	RateLimitCoinGeckoApiCalls(false)
+
+	if len(cgApiCallTimes) != 1 {
+		t.Fatalf("cgApiCallTimes has %d entries, want 1", len(cgApiCallTimes))
+	}
+
+	if cgApiCallTimes[0] < now || cgApiCallTimes[0] > time.Now().Unix() {
+		t.Errorf("remaining call timestamp = %d, want current time", cgApiCallTimes[0])
+	}
+}
+
+func TestConvertTimePriceHistoryEmpty(t *testing.T) {
+	_, err := ConvertTimePriceHistoryToDailyPriceHistory(
+		[]types.ChartItem{}, false,
+	)
+	if err == nil {
+		t.Fatal("expected error for empty price history")
 	}
 }
